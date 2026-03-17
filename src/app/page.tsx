@@ -630,11 +630,20 @@ export default function Dashboard() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                        {role === "admin" && order.status !== "completed" && (
+                    {role === "admin" && order.status === "completed" ? (
+                        <a
+                          href={`https://your-mock-checkout.example/checkout?orderId=${order.id}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded-full bg-emerald-400 px-3 py-1 text-[11px] font-semibold text-slate-950 shadow-sm hover:bg-emerald-300"
+                        >
+                          Pay now
+                        </a>
+                      ) : role === "admin" && order.status !== "completed" ? (
                         <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] text-slate-400">
                           {STATUS_LABELS[order.status]}
                         </span>
-                      )}
+                      ) : null}
 
                       {role === "manufacturer" && profile && (
                         <>
