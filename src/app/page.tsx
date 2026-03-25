@@ -5,7 +5,8 @@ import { supabase } from "@/lib/supabaseClient";
 
 type UserRole = "admin" | "manufacturer";
 
-type OrderStatus = "open" | "claimed" | "in_production" | "completed";
+type OrderStatus = "open" | "claimed" | "in_production" | "completed" | "pending_payment";
+
 
 type Profile = {
   id: string;
@@ -34,6 +35,7 @@ type Order = {
     id: string;
     company_name: string | null;
   } | null;
+  latest_payment_status: "pending" | "authorized" | "captured" | "refunded" | "failed" | null;
 };
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -46,6 +48,7 @@ const STATUS_LABELS: Record<OrderStatus, string> = {
   claimed: "Claimed",
   in_production: "In production",
   completed: "Completed",
+  pending_payment: "Pending payment",
 };
 
 export default function Dashboard() {
@@ -361,6 +364,41 @@ export default function Dashboard() {
     window.location.reload();
   };
 
+  const handleAdminPay = async (order: Order) => {
+    if (order.latest_payment_status === "pending") return;
+  
+    // 1) Create payment row
+    const { error: payError } = await supabase.from("payments").insert({
+      order_id: order.id,
+      status: "pending",
+      amount: 1000, // demo
+      currency: "USD",
+      provider: "mock",
+    });
+    if (payError) { console.error(payError); alert("Failed to start payment."); return; }
+  
+    // 2) Update order status in DB so it persists across reloads
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update({ status: "pending_payment" })
+      .eq("id", order.id);
+    if (orderError) { console.error(orderError); }
+  
+    // 3) Open mock payment page
+    window.open(
+      `https://httpbin.org/get?orderId=${encodeURIComponent(order.id)}`,
+      "_blank"
+    );
+  
+    // 4) Reload orders
+    const { data: ordersData } = await supabase
+      .from("orders")
+      .select(/* same fields incl. latest_payment_status */)
+      .order("created_at", { ascending: false });
+  
+    if (ordersData) setOrders(ordersData as unknown as Order[]);
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 bg-[radial-gradient(circle_at_top,_#1e293b,_transparent_60%),radial-gradient(circle_at_bottom,_#020617,_transparent_60%)] text-slate-50">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 pb-16 pt-8 sm:px-6 lg:px-8">
@@ -537,6 +575,38 @@ export default function Dashboard() {
               </span>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusFilterPill
+                label="All"
+                active={filterStatus === "all"}
+                onClick={() => setFilterStatus("all")}
+              />
+              <StatusFilterPill
+                label="Open"
+                status="open"
+                active={filterStatus === "open"}
+                onClick={() => setFilterStatus("open")}
+              />
+              <StatusFilterPill
+                label="Claimed"
+                status="claimed"
+                active={filterStatus === "claimed"}
+                onClick={() => setFilterStatus("claimed")}
+              />
+              <StatusFilterPill
+                label="In production"
+                status="in_production"
+                active={filterStatus === "in_production"}
+                onClick={() => setFilterStatus("in_production")}
+              />
+              <StatusFilterPill
+                label="Completed"
+                status="completed"
+                active={filterStatus === "completed"}
+                onClick={() => setFilterStatus("completed")}
+              />
+            </div>
+
             <div className="grid max-h-[640px] gap-3 overflow-y-auto rounded-2xl border border-slate-800 bg-slate-950/60 p-3">
               {filteredOrders.length === 0 && (
                 <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-700 bg-slate-900/60 px-4 py-8 text-center text-xs text-slate-400">
@@ -547,139 +617,166 @@ export default function Dashboard() {
                 </div>
               )}
 
-              {filteredOrders.map((order) => (
-                <article
-                  key={order.id}
-                  className="group flex flex-col gap-2 rounded-xl border border-slate-800 bg-gradient-to-br from-slate-900/90 via-slate-900/80 to-slate-950/90 p-4 text-xs shadow-lg shadow-slate-950/60 transition hover:border-slate-600 hover:shadow-slate-900"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-slate-950 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-slate-200">
-                          {order.external_id || order.id.slice(0, 8)}
-                        </span>
-                        <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
-                          {order.brand}
-                        </span>
-                      </div>
-                      <h3 className="text-sm font-medium text-slate-50">{order.title}</h3>
-                    </div>
-                    <StatusBadge status={order.status} />
-                  </div>
-
-                  <p className="mt-1 line-clamp-3 text-[11px] text-slate-300">
-                    {order.description}
-                  </p>
-
-                  <dl className="mt-2 grid gap-1 text-[11px] text-slate-300 sm:grid-cols-3">
-                    <div className="flex flex-col">
-                      <dt className="text-[10px] uppercase tracking-wide text-slate-500">
-                        Packaging
-                      </dt>
-                      <dd>{order.packaging_type}</dd>
-                    </div>
-                    <div className="flex flex-col">
-                      <dt className="text-[10px] uppercase tracking-wide text-slate-500">
-                        Material / finish
-                      </dt>
-                      <dd>
-                        {order.material} · {order.finish}
-                      </dd>
-                    </div>
-                    <div className="flex flex-col">
-                      <dt className="text-[10px] uppercase tracking-wide text-slate-500">
-                        Qty & target date
-                      </dt>
-                      <dd>
-                        {(order.quantity ?? 0).toLocaleString() || "TBD"} pcs ·{" "}
-                        {order.target_production_date ?? "TBD"}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                      {order.claimed_by_manufacturer ? (
-                        <>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2 py-0.5">
-                          <span className="inline-block h-1.5 w-1.5 rounded-full bg-sky-400" />
-                          {order.claimed_by_manufacturer?.company_name || "Assigned manufacturer"}
-                        </span>
-                          <span>
-                            {order.status === "completed"
-                              ? "completed this job"
-                              : "is currently assigned"}
+              {filteredOrders.map((order) => {
+                  const isPendingPayment = order.latest_payment_status === "pending";
+                  return (
+                  <article
+                    key={order.id}
+                    className="group flex flex-col gap-2 rounded-xl border border-slate-800 bg-gradient-to-br from-slate-900/90 via-slate-900/80 to-slate-950/90 p-4 text-xs shadow-lg shadow-slate-950/60 transition hover:border-slate-600 hover:shadow-slate-900"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full bg-slate-950 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-slate-200">
+                            {order.external_id || order.id.slice(0, 8)}
                           </span>
-                        </>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2 py-0.5">
-                          <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                          Awaiting manufacturer
-                        </span>
-                      )}
-                      {order.brief_url && (
-                        <a
-                          href={order.brief_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-sky-300 underline-offset-2 hover:underline"
+                          <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
+                            {order.brand}
+                          </span>
+                        </div>
+                        <h3 className="text-sm font-medium text-slate-50">{order.title}</h3>
+                      </div>
+                      {/* <StatusBadge status={order.status} /> */}
+                      <StatusBadge
+                        status={
+                          isPendingPayment && order.status === "completed"
+                            ? "in_production" // or reuse an existing badge style
+                            : order.status
+                        }
+                      />
+                      {isPendingPayment && (
+                        <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-300">
+                          Pending payment
+                          </span>
+                        )}
+
+                      </div>
+  
+                    <p className="mt-1 line-clamp-3 text-[11px] text-slate-300">
+                      {order.description}
+                    </p>
+  
+                    <dl className="mt-2 grid gap-1 text-[11px] text-slate-300 sm:grid-cols-3">
+                      <div className="flex flex-col">
+                        <dt className="text-[10px] uppercase tracking-wide text-slate-500">
+                          Packaging
+                        </dt>
+                        <dd>{order.packaging_type}</dd>
+                      </div>
+                      <div className="flex flex-col">
+                        <dt className="text-[10px] uppercase tracking-wide text-slate-500">
+                          Material / finish
+                        </dt>
+                        <dd>
+                          {order.material} · {order.finish}
+                        </dd>
+                      </div>
+                      <div className="flex flex-col">
+                        <dt className="text-[10px] uppercase tracking-wide text-slate-500">
+                          Qty & target date
+                        </dt>
+                        <dd>
+                          {(order.quantity ?? 0).toLocaleString() || "TBD"} pcs ·{" "}
+                          {order.target_production_date ?? "TBD"}
+                        </dd>
+                      </div>
+                    </dl>
+  
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        {order.claimed_by_manufacturer ? (
+                          <>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2 py-0.5">
+                            <span className="inline-block h-1.5 w-1.5 rounded-full bg-sky-400" />
+                            {order.claimed_by_manufacturer?.company_name || "Assigned manufacturer"}
+                          </span>
+                            <span>
+                              {order.status === "completed"
+                                ? "completed this job"
+                                : "is currently assigned"}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2 py-0.5">
+                            <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                            Awaiting manufacturer
+                          </span>
+                        )}
+                        {order.brief_url && (
+                          <a
+                            href={order.brief_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] text-sky-300 underline-offset-2 hover:underline"
+                          >
+                            View brief
+                          </a>
+                        )}
+                      </div>
+  
+                      <div className="flex flex-wrap items-center gap-1.5">
+                      {role === "admin" &&
+                        order.status === "completed" &&
+                        order.latest_payment_status !== "pending" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleAdminPay(order)}
+                          className="rounded-full bg-emerald-400 px-3 py-1 text-[11px] font-semibold text-slate-950 shadow-sm hover:bg-emerald-300"
                         >
-                          View brief
-                        </a>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        {role === "admin" && order.status !== "completed" && (
-                        <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] text-slate-400">
-                          {STATUS_LABELS[order.status]}
-                        </span>
-                      )}
-
-                      {role === "manufacturer" && profile && (
-                        <>
-                          {order.status === "open" && (
-                            <button
-                              type="button"
-                              onClick={() => handleClaim(order.id)}
-                              className="rounded-full bg-emerald-400 px-3 py-1 text-[11px] font-semibold text-slate-950 shadow-sm shadow-emerald-500/40 transition hover:bg-emerald-300"
-                            >
-                              Claim job
-                            </button>
-                          )}
-                          {order.status === "claimed" &&
-                            order.claimed_by_manufacturer?.id === profile.id && (
+                          Pay now
+                        </button>
+                        ) : role === "admin" && order.status !== "completed" ? (
+                          <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] text-slate-400">
+                            {STATUS_LABELS[order.status]}
+                          </span>
+                        ) : null}
+  
+                        {role === "manufacturer" && profile && (
+                          <>
+                            {order.status === "open" && (
                               <button
                                 type="button"
-                                onClick={() => handleStartProduction(order.id)}
-                                className="rounded-full bg-sky-400 px-3 py-1 text-[11px] font-semibold text-slate-950 shadow-sm shadow-sky-500/40 transition hover:bg-sky-300"
+                                onClick={() => handleClaim(order.id)}
+                                className="rounded-full bg-emerald-400 px-3 py-1 text-[11px] font-semibold text-slate-950 shadow-sm shadow-emerald-500/40 transition hover:bg-emerald-300"
                               >
-                                Mark as in production
+                                Claim job
                               </button>
                             )}
-                          {order.status === "in_production" &&
-                            order.claimed_by_manufacturer?.id === profile.id && (
-                              <button
-                                type="button"
-                                onClick={() => handleComplete(order.id)}
-                                className="rounded-full bg-violet-400 px-3 py-1 text-[11px] font-semibold text-slate-950 shadow-sm shadow-violet-500/40 transition hover:bg-violet-300"
-                              >
-                                Mark as completed
-                              </button>
-                            )}
-                        </>
-                      )}
+                            {order.status === "claimed" &&
+                              order.claimed_by_manufacturer?.id === profile.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartProduction(order.id)}
+                                  className="rounded-full bg-sky-400 px-3 py-1 text-[11px] font-semibold text-slate-950 shadow-sm shadow-sky-500/40 transition hover:bg-sky-300"
+                                >
+                                  Mark as in production
+                                </button>
+                              )}
+                            {order.status === "in_production" &&
+                              order.claimed_by_manufacturer?.id === profile.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleComplete(order.id)}
+                                  className="rounded-full bg-violet-400 px-3 py-1 text-[11px] font-semibold text-slate-950 shadow-sm shadow-violet-500/40 transition hover:bg-violet-300"
+                                >
+                                  Mark as completed
+                                </button>
+                              )}
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-
-                  {order.notes_for_manufacturers && (
-                    <div className="mt-2 rounded-lg bg-slate-950/60 p-2 text-[11px] text-slate-300">
-                      <span className="font-medium text-slate-200">Notes for producers: </span>
-                      {order.notes_for_manufacturers}
-                    </div>
-                  )}
-                </article>
-              ))}
+  
+                    {order.notes_for_manufacturers && (
+                      <div className="mt-2 rounded-lg bg-slate-950/60 p-2 text-[11px] text-slate-300">
+                        <span className="font-medium text-slate-200">Notes for producers: </span>
+                        {order.notes_for_manufacturers}
+                      </div>
+                    )}
+                  </article>
+                )
+              }
+              )}
             </div>
             </section>
           </main>
@@ -937,6 +1034,10 @@ function StatusBadge({ status }: StatusBadgeProps) {
     completed: {
       label: "Completed",
       className: "bg-violet-500/10 text-violet-300 border-violet-500/40",
+    },
+    pending_payment: {
+      label: "Pending payment",
+      className: "bg-amber-500/10 text-amber-300 border-amber-500/40",
     },
   };
 

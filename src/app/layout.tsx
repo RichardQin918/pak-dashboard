@@ -32,3 +32,25 @@ export default function RootLayout({
     </html>
   );
 }
+
+
+/* Sample Order Details */
+// Project Title: Fitness Smartwatch Retail Box
+
+// Brand: Fitbit
+
+// Dimensions: 110 × 110 × 60 mm
+
+// Materials: Rigid paperboard (1000gsm) + molded pulp insert
+
+// Finish/Print: Matte lamination, spot UV logo, debossed pattern
+
+// Quantity: 60,000 units
+
+// Target Date: 2026-06-10
+
+// Project Background: Launch of a new mid-range fitness smartwatch targeting younger users
+
+// Constraints: Must secure device and accessories without plastic; eco-friendly requirement
+
+// Notes to Manufacturer: Ensure precise fit for charging cable compartment; maintain color consistency across batches (Pantone Cool Gray series)
